@@ -157,6 +157,13 @@ class ProxyHandler(BaseHTTPRequestHandler):
         self.wfile.write(upstream.content)
 
     def do_GET(self):
+        if self.path == "/healthz":
+            # Liveness only -- doesn't touch pacer/spend state or the upstream,
+            # so compose healthchecks don't depend on LiteLLM already being up.
+            self.send_response(200)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         self._forward("GET")
 
     def do_POST(self):

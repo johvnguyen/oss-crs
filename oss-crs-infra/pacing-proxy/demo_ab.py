@@ -306,7 +306,7 @@ def main():
         threading.Thread(target=_drain_proxy_log, daemon=True).start()
 
         try:
-            wait_for_server(f"{proxy_base}/key/info", timeout=5)
+            wait_for_server(f"{proxy_base}/healthz", timeout=5)
             print(f"[demo] Run B (new): {args.requests} requests through the pacing-proxy")
             new_results = run_load(proxy_base, args.requests, mock_base)
         finally:
