@@ -128,7 +128,11 @@ def start_mock_upstream(budget: float, increment: float) -> tuple[ThreadingHTTPS
 # --------------------------------------------------------------------------
 # Load generator: N sequential POSTs, timed. Same function drives both runs.
 # --------------------------------------------------------------------------
-def run_load(base_url: str, n: int) -> list[dict]:
+def run_load(base_url: str, n: int, mock_base: str) -> list[dict]:
+    """`base_url` is what's under test (mock directly, or through the proxy).
+    `mock_base` is always the mock upstream itself -- ground-truth ledger for
+    ``spend``/``budget``, queried fresh right after each request so every row
+    reflects spend *at that point in the run*, not the run's final value."""
     results = []
     run_start = time.monotonic()
     for i in range(1, n + 1):
@@ -146,20 +150,21 @@ def run_load(base_url: str, n: int) -> list[dict]:
             status = -1
             print(f"request {i} failed: {e}")
         elapsed = time.monotonic() - t0
-        results.append({"index": i, "sent_at": sent_at, "elapsed": elapsed, "status": status})
-    return results
 
-
-def annotate_spend(results: list[dict], mock_base: str) -> None:
-    """Attach ground-truth spend/budget from the mock upstream to each row, for the CSV."""
-    for row in results:
+        spend, budget = 0.0, 0.0
         try:
-            resp = requests.get(f"{mock_base}/key/info", params={"key": API_KEY}, timeout=5)
-            info = resp.json().get("info", {})
-            row["spend"] = info.get("spend", 0.0)
-            row["budget"] = info.get("max_budget", 0.0)
+            info_resp = requests.get(f"{mock_base}/key/info", params={"key": API_KEY}, timeout=5)
+            info = info_resp.json().get("info", {})
+            spend = info.get("spend", 0.0)
+            budget = info.get("max_budget", 0.0)
         except requests.exceptions.RequestException:
-            row["spend"] = row["budget"] = 0.0
+            pass
+
+        results.append({
+            "index": i, "sent_at": sent_at, "elapsed": elapsed,
+            "status": status, "spend": spend, "budget": budget,
+        })
+    return results
 
 
 # --------------------------------------------------------------------------
@@ -254,8 +259,7 @@ def main():
     try:
         # --- Run A: old / direct ---
         print(f"\n[demo] Run A (old): {args.requests} requests directly at the mock upstream")
-        old_results = run_load(mock_base, args.requests)
-        annotate_spend(old_results, mock_base)
+        old_results = run_load(mock_base, args.requests, mock_base)
 
         requests.post(f"{mock_base}/__reset", timeout=5)
 
@@ -304,8 +308,7 @@ def main():
         try:
             wait_for_server(f"{proxy_base}/key/info", timeout=5)
             print(f"[demo] Run B (new): {args.requests} requests through the pacing-proxy")
-            new_results = run_load(proxy_base, args.requests)
-            annotate_spend(new_results, mock_base)
+            new_results = run_load(proxy_base, args.requests, mock_base)
         finally:
             proxy_proc.terminate()
             try:
