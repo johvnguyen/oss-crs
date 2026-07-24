@@ -4,11 +4,13 @@
 Tests volume mount definitions in build-target and run-crs-compose templates.
 """
 
+from types import SimpleNamespace
+
 import pytest
 from jinja2 import Environment, FileSystemLoader
 from pathlib import Path
 
-from oss_crs.src.constants import OSS_CRS_INFRA_SIDECAR_IMAGES
+from oss_crs.src.constants import OSS_CRS_INFRA_SIDECAR_IMAGES, OSS_CRS_INTERNAL_LLM_SIDECAR_IMAGES
 
 
 TEMPLATES_DIR = Path(__file__).parent.parent.parent / "src" / "templates"
@@ -53,6 +55,87 @@ def _build_target_context(
         "build_fetch_dir": build_fetch_dir,
         "fuzz_proj_path": fuzz_proj_path,
         "target_source_path": target_source_path,
+    }
+
+
+def _internal_llm_run_context() -> dict:
+    """Full context for run-crs-compose.docker-compose.yaml.j2 in internal-LLM mode.
+
+    Shared by every test that needs a real render of the internal-LLM sidecar
+    stack (litellm, litellm-key-gen, pacing-proxy) rather than just the
+    per-CRS module blocks.
+    """
+    module_config = SimpleNamespace(
+        dockerfile="patcher.Dockerfile",
+        target_dependent=False,
+        run_snapshot=False,
+        additional_env={},
+    )
+    crs = SimpleNamespace(
+        name="test-crs",
+        crs_path=Path("/crs"),
+        resource=SimpleNamespace(cpuset="0-3", memory="8G", additional_env={}),
+        config=SimpleNamespace(
+            version="1.0",
+            type=["bug-fixing"],
+            is_bug_fixing=True,
+            is_bug_fixing_ensemble=False,
+            is_triage=False,
+            is_seed_filter=False,
+            crs_run_phase=SimpleNamespace(modules={"patcher": module_config}),
+        ),
+    )
+    llm_context = SimpleNamespace(
+        mode="internal",
+        litellm_env_secret_files={},
+        litellm_config_path="/cfg/litellm.yaml",
+        key_gen_request_path="/req/key_gen_request.yaml",
+        secret_files={},
+        master_key_file="/secrets/master_key",
+        postgres_password_file="/secrets/pg_password",
+    )
+    return {
+        "libCRS_path": "/libcrs",
+        "crs_compose_name": "crs_compose_run123",
+        "crs_list": [crs],
+        "crs_compose_env": {"type": "local"},
+        "target_env": {},
+        "target": _MockTarget(proj_path="/home/user/myproject", has_repo=False),
+        "work_dir": _MockWorkDir(),
+        "run_id": "run-123",
+        "build_id": "build-123",
+        "sanitizer": "address",
+        "oss_crs_infra_root_path": "/oss-crs-infra",
+        "infra_sidecar_images": {
+            **OSS_CRS_INFRA_SIDECAR_IMAGES,
+            **OSS_CRS_INTERNAL_LLM_SIDECAR_IMAGES,
+        },
+        "snapshot_image_tag": "",
+        "resolve_dockerfile": lambda crs_path, dockerfile: (
+            str(crs_path) + "/" + str(dockerfile)
+        ),
+        "run_module_image": lambda crs_name, module_name, mc: (
+            f"oss-crs-runner:{crs_name}-{module_name}"
+        ),
+        "fetch_dir": "",
+        "exchange_dir": "",
+        "fetch_dir_mounts": {},
+        "processed_exchange_dir": None,
+        "bug_finding_ensemble": False,
+        "bug_fix_ensemble": False,
+        "cgroup_parents": None,
+        "module_envs": {"test-crs_patcher": {}},
+        "fuzz_proj_path": "/home/user/myproject",
+        "target_source_path": "/extracted/source",
+        "llm_context": llm_context,
+        "litellm_image": "litellm@sha256:abc",
+        "postgres_image": "postgres@sha256:def",
+        "postgres_user": "crs",
+        "postgres_port": 5432,
+        "postgres_host": "postgres.oss-crs-infra-only",
+        "litellm_internal_url": "http://litellm.oss-crs:4000",
+        "litellm_spend_report_path": "/spend/litellm-spend-report.json",
+        "sidecar_env": {},
     }
 
 
@@ -201,87 +284,36 @@ class TestMountInfrastructure:
         run-independently (``oss-crs-litellm-key-gen:latest``) instead of the
         old per-run ``{{ crs_compose_name }}-oss-crs-litellm-key-gen:latest``.
         """
-        from types import SimpleNamespace
-
-        from oss_crs.src.constants import OSS_CRS_INTERNAL_LLM_SIDECAR_IMAGES
-
         template = jinja_env.get_template("run-crs-compose.docker-compose.yaml.j2")
-
-        module_config = SimpleNamespace(
-            dockerfile="patcher.Dockerfile",
-            target_dependent=False,
-            run_snapshot=False,
-            additional_env={},
-        )
-        crs = SimpleNamespace(
-            name="test-crs",
-            crs_path=Path("/crs"),
-            resource=SimpleNamespace(cpuset="0-3", memory="8G", additional_env={}),
-            config=SimpleNamespace(
-                version="1.0",
-                type=["bug-fixing"],
-                is_bug_fixing=True,
-                is_bug_fixing_ensemble=False,
-                is_triage=False,
-                is_seed_filter=False,
-                crs_run_phase=SimpleNamespace(modules={"patcher": module_config}),
-            ),
-        )
-        llm_context = SimpleNamespace(
-            mode="internal",
-            litellm_env_secret_files={},
-            litellm_config_path="/cfg/litellm.yaml",
-            key_gen_request_path="/req/key_gen_request.yaml",
-            secret_files={},
-            master_key_file="/secrets/master_key",
-            postgres_password_file="/secrets/pg_password",
-        )
-        context = {
-            "libCRS_path": "/libcrs",
-            "crs_compose_name": "crs_compose_run123",
-            "crs_list": [crs],
-            "crs_compose_env": {"type": "local"},
-            "target_env": {},
-            "target": _MockTarget(proj_path="/home/user/myproject", has_repo=False),
-            "work_dir": _MockWorkDir(),
-            "run_id": "run-123",
-            "build_id": "build-123",
-            "sanitizer": "address",
-            "oss_crs_infra_root_path": "/oss-crs-infra",
-            "infra_sidecar_images": {
-                **OSS_CRS_INFRA_SIDECAR_IMAGES,
-                **OSS_CRS_INTERNAL_LLM_SIDECAR_IMAGES,
-            },
-            "snapshot_image_tag": "",
-            "resolve_dockerfile": lambda crs_path, dockerfile: (
-                str(crs_path) + "/" + str(dockerfile)
-            ),
-            "run_module_image": lambda crs_name, module_name, mc: (
-                f"oss-crs-runner:{crs_name}-{module_name}"
-            ),
-            "fetch_dir": "",
-            "exchange_dir": "",
-            "fetch_dir_mounts": {},
-            "processed_exchange_dir": None,
-            "bug_finding_ensemble": False,
-            "bug_fix_ensemble": False,
-            "cgroup_parents": None,
-            "module_envs": {"test-crs_patcher": {}},
-            "fuzz_proj_path": "/home/user/myproject",
-            "target_source_path": "/extracted/source",
-            "llm_context": llm_context,
-            "litellm_image": "litellm@sha256:abc",
-            "postgres_image": "postgres@sha256:def",
-            "postgres_user": "crs",
-            "postgres_port": 5432,
-            "postgres_host": "postgres.oss-crs-infra-only",
-            "litellm_internal_url": "http://litellm.oss-crs:4000",
-            "litellm_spend_report_path": "/spend/litellm-spend-report.json",
-            "sidecar_env": {},
-        }
-        rendered = template.render(context)
+        rendered = template.render(_internal_llm_run_context())
 
         assert "image: oss-crs-litellm-key-gen:latest" in rendered
+
+    def test_pacing_proxy_service_and_dependency(self, jinja_env):
+        """The pacing-proxy sidecar renders with the right shape, and CRS
+        modules wait on it -- not just on litellm-key-gen -- before starting.
+
+        Structural check (parses the rendered YAML) rather than substring
+        matching, since the thing worth catching here is bad indentation or a
+        missing depends_on entry, not just whether the image name appears
+        somewhere in the output.
+        """
+        import yaml
+
+        template = jinja_env.get_template("run-crs-compose.docker-compose.yaml.j2")
+        rendered = template.render(_internal_llm_run_context())
+        parsed = yaml.safe_load(rendered)
+
+        proxy = parsed["services"]["oss-crs-pacing-proxy"]
+        assert proxy["image"] == "oss-crs-pacing-proxy:latest"
+        assert proxy["depends_on"] == {"oss-crs-litellm": {"condition": "service_healthy"}}
+        assert "litellm_master_key" in proxy["secrets"]
+        assert "LITELLM_API_URL=http://litellm.oss-crs:4000" in proxy["environment"]
+        assert "pacing-proxy.oss-crs" in proxy["networks"]["crs_compose_run123-network"]["aliases"]
+
+        patcher_depends_on = parsed["services"]["test-crs_patcher"]["depends_on"]
+        assert patcher_depends_on["oss-crs-litellm-key-gen"] == {"condition": "service_healthy"}
+        assert patcher_depends_on["oss-crs-pacing-proxy"] == {"condition": "service_healthy"}
 
     def test_target_source_mount_always_present(self, jinja_env):
         """target_source_path volume mount should always appear unconditionally."""

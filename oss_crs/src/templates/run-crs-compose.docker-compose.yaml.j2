@@ -32,6 +32,8 @@ services:
     depends_on:
       oss-crs-litellm-key-gen:
         condition: service_healthy
+      oss-crs-pacing-proxy:
+        condition: service_healthy
 {%- endif %}
 {%- if llm_context is defined and crs.name in llm_context.secret_files %}
     secrets:
@@ -113,7 +115,7 @@ services:
       test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:4000/health/liveliness')\""]
       interval: 5s
       timeout: 5s
-      retries: 10
+      retries: 30
       start_period: 15s
   oss-crs-postgres:
     image: {{ postgres_image }}
@@ -156,6 +158,27 @@ services:
     volumes:
       - {{ llm_context.key_gen_request_path }}:/key_gen_request.yaml:ro
       - {{ litellm_spend_report_path }}:/litellm-spend-report.json:rw
+  oss-crs-pacing-proxy:
+    image: {{ infra_sidecar_images['pacing-proxy'] }}
+    attach: false
+    restart: on-failure:3
+    depends_on:
+      oss-crs-litellm:
+        condition: service_healthy
+    environment:
+      - LITELLM_API_URL={{ litellm_internal_url }}
+    secrets:
+      - litellm_master_key
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:4000/healthz')\""]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 5s
+    networks:
+      {{ crs_compose_name }}-network:
+        aliases:
+          - pacing-proxy.oss-crs
   ###########################################
 {% endif %}
   ###########################################

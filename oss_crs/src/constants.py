@@ -31,10 +31,17 @@ OSS_CRS_INTERNAL_LLM_IMAGES = {
 # subdirectory under oss-crs-infra/ to its stable image tag.
 OSS_CRS_INTERNAL_LLM_SIDECAR_IMAGES = {
     "litellm-key-gen": "oss-crs-litellm-key-gen:latest",
+    "pacing-proxy": "oss-crs-pacing-proxy:latest",
 }
 
 # Internal LiteLLM proxy URL exposed inside the Docker network.
 LITELLM_INTERNAL_URL = "http://litellm.oss-crs:4000"
+
+# Internal pacing-proxy URL exposed inside the Docker network. Sits in front of
+# LITELLM_INTERNAL_URL (see oss-crs-infra/pacing-proxy/); OSS_CRS_LLM_API_URL
+# should resolve here instead of directly to LiteLLM once llm.py's
+# get_crs_api_url() is switched over.
+PACING_PROXY_INTERNAL_URL = "http://pacing-proxy.oss-crs:4000"
 
 # Postgres defaults for the internal LiteLLM database.
 POSTGRES_USER = "crs"
